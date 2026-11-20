@@ -1,9 +1,9 @@
 """Play games from the command line.
 
 Examples:
-  python simulator.py --player_1 student_agent --player_2 random_agent             # one game, every ply logged
-  python simulator.py --player_1 human_agent --player_2 greedy_agent --display      # play it yourself
-  python simulator.py --player_1 student_agent --player_2 random_agent --autoplay   # 100 games and a summary
+  python3 simulator.py --player_1 student_agent --player_2 random_agent             # one game, every ply logged
+  python3 simulator.py --player_1 human_agent --player_2 greedy_agent --display      # play it yourself
+  python3 simulator.py --player_1 student_agent --player_2 random_agent --autoplay   # 100 games and a summary
 """
 from __future__ import annotations
 

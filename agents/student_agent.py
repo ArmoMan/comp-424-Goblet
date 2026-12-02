@@ -1,8 +1,10 @@
 """Student agent: edit ONLY this file."""
+from shutil import move
+
 from agents.agent import Agent
+
 from store import register_agent
-from helpers import (Move, get_valid_moves, execute_move, check_winner,
-                     check_endgame, random_move, copy_state, top_view ,LINES)
+from helpers import (Move, get_valid_moves, execute_move, check_winner, check_endgame, random_move, copy_state, top_view, LINES)
 from constants import *
 import numpy as np
 import time
@@ -24,160 +26,100 @@ class StudentAgent(Agent):
         Takes: board, reserves - your own copies of the current position.
                player, opponent - your player number (1 or 2) and the other one.
         Agent.step in agents/agent.py explains each argument and the time limit.
+        
         """
         start = time.perf_counter()
-        # ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
-        # helpers.get_valid_moves / check_winner already respect them; your own
-        # move generator and evaluation function must too.
-        # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
+                # ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
+                # helpers.get_valid_moves / check_winner already respect them; your own
+                # move generator and evaluation function must too.
+                # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
+                # 
         
-        # Step 1 of the ppt -> Take a win when you have one, block the opponent's immediate
-        moves  = get_valid_moves(board, reserves, player)
-        for mv in moves:
-            b, r = copy_state(board, reserves)
-            execute_move(b,r, player, mv)
-            w = check_winner(b, player)
+        score, move = minimax(board, reserves, player, opponent, 2, True)
+        return move
+
+
+
+
+    
+WIN_SCORE = 1000
+LINE_POINTS = [0, 1, 5, 25]   
+
+def evaluate(board, reserves, player, opponent):
+    owners, sizes = top_view(board)
+    total = 0
+    for line in LINES[WIN_LENGTH]:
+        mine = 0
+        theirs = 0
+        blocked = False
+        for (r, c) in line:
+            if owners[r][c] == player:
+                mine += 1
+            elif owners[r][c] == opponent:
+                theirs += 1
+            elif owners[r][c] == 3:
+                blocked = True
+        if blocked:
+            continue
+        if theirs == 0:
+            total += LINE_POINTS[min(mine, 3)]
+        elif mine == 0:
+            total -= LINE_POINTS[min(theirs, 3)]
+    return total
+
+def after(board, reserves, player, move):
+     """Return the position after `player` plays `move`. The original arrays are not changed.
+        Takes:   board, reserves - the position before the move.
+                 player          - the player who moves, 1 or 2.
+                 move            - a legal Move for that player.
+        Returns: (board, reserves), new arrays with the move played.
+        Example: b2, r2 = after(board, reserves, 1, Move(None, (0, 0), LARGE))
+        """
+     b, r = copy_state(board, reserves)
+     execute_move(b, r, player, move)       
+     return b, r
+
+
+
+def minimax(board, reserves, player, opponent, depth, maximizing_player):
+    """Minimax algorithm with alpha-beta pruning to find the best move for the current player."""
+    if depth == 0:
+        score = evaluate(board, reserves, player, opponent)
+        return (score if maximizing_player else -score), None
+
+    valid_moves = get_valid_moves(board, reserves, player)
+    best_move = None
+
+    if maximizing_player:
+        max_eval = float('-inf')
+        for move in valid_moves:
+            new_board, new_reserves = after(board, reserves, player, move)
+            w = check_winner(new_board, player)
             if w == player:
-                return mv     
+                eval_score = WIN_SCORE + depth         # the opponent wins now
+            elif w == opponent:
+                eval_score = -WIN_SCORE - depth  
+            else:  
+                eval_score, _ = minimax(new_board, new_reserves, opponent, player, depth - 1, False)
+            if eval_score >= max_eval:
+                max_eval = eval_score
+                best_move = move
+        return max_eval, best_move
+    else:
+        min_eval = float('inf')
+        for move in valid_moves:
+            new_board, new_reserves = after(board, reserves, player, move)
+            w = check_winner(new_board, player)
+            if w == player:
+                eval_score = -WIN_SCORE - depth         # the opponent wins now
+            elif w == opponent:
+                eval_score = WIN_SCORE + depth    
+            else:
+                eval_score, _ = minimax(new_board, new_reserves, opponent, player, depth - 1, True)
             
-        # Clean the lines where there is an obstacle. That way we make our algo faster
-        if not self.CLEANED_LINES_INDEX:
-            owners, size = top_view(board)
-            for index,line in enumerate(LINES[WIN_LENGTH]): 
-                for row, column in line:
-                    if owners[row, column] == 3:
-                        self.CLEANED_LINES_INDEX.append(index)
-                    
-        alpha_beta = AlphaBetaAlgo(board, reserves, player, opponent, start, self.CLEANED_LINES_INDEX)
-        
-        return alpha_beta.startAlgo()
-        #return random_move(board, reserves, player)
-
-
-
-class AlphaBetaAlgo:
-    def __init__(self, board, reserves, player, opponent, start, CLEANED_LINES_INDEX):
-        self.board = board
-        self.reserves = reserves
-        self.player = player
-        self.opponent = opponent
-        self.start = start
-        self.CLEANED_LINES_INDEX = CLEANED_LINES_INDEX
+            if eval_score <= min_eval:
+                min_eval = eval_score
+                best_move = move
+        return min_eval, best_move
     
-    def startAlgo(self):
-
-        # Iterative deepening (step 3 in ppt)
-        max_depth = 1
-        moves = get_valid_moves(self.board, self.reserves, self.player)
-        best_move = moves[0]
-        
-        
-        # run alpha beta
-        while True: 
-            if (time.perf_counter() - self.start) >= STEP_TIME_LIMIT - STEP_TIME_LIMIT * 0.15: break
-            (alpha, beta) = (float('-inf'), float("inf"))
-            best_current_move = best_move
-            time_finsihed = False
-            
-            for mv in moves:
-            
-                # we take a move
-                b, r = copy_state(self.board, self.reserves)
-                execute_move(b,r, self.player, mv)
-                
-                # opponent takes a move and simulate
-                opponent_points = self.MinValue(b,r,alpha, beta, 1, max_depth  )
-                
-                # if time limit finsihed, then don't take in count the result
-                if (time.perf_counter() - self.start) >= STEP_TIME_LIMIT * 0.85: 
-                    time_finsihed = True
-                    break
-                                
-                # pick like the best senario out of the worsts
-                if opponent_points > alpha:
-                    best_current_move = mv
-                    alpha = opponent_points
-             
-            
-            if not time_finsihed:
-                best_move = best_current_move
-                max_depth = max_depth + 1
-            
-        return best_move
-    
-    
-    
-    def MaxValue(self,board, reserves, alpha, beta, depth, maxium_depth):
-        
-        if self.cutoff(board, reserves, maxium_depth,depth, self.opponent):
-            return self.Evaluation(board, reserves, self.opponent)
-                
-        for mv in get_valid_moves(board, reserves, self.player):
-            child_board, child_reserves = copy_state(board, reserves)
-            execute_move(child_board,child_reserves,self.player,mv)
-            alpha = max(alpha, self.MinValue(child_board, child_reserves, alpha, beta, depth + 1, maxium_depth))
-            if alpha >= beta: return beta
-            
-        return alpha
-    
-     
-    def MinValue(self,board, reserves, alpha, beta, depth, maxium_depth):
-        if self.cutoff(board, reserves, maxium_depth,depth, self.player):
-                    return self.Evaluation(board, reserves, self.player)
-        
-        for mv in get_valid_moves(board, reserves, self.opponent):
-            child_board, child_reserves = copy_state(board, reserves)
-            execute_move(child_board,child_reserves,self.opponent,mv)
-            beta = min(beta, self.MaxValue(child_board, child_reserves, alpha, beta, depth + 1, maxium_depth))
-            if alpha >= beta: return alpha
-            
-        return beta
-    
-        
-    def cutoff(self,board, reserve, maxium_depth, depth, last_player):
-        # if on limit or time out, then stop
-        if depth >= maxium_depth or (time.perf_counter() - self.start) >= STEP_TIME_LIMIT * 0.85: 
-            return True
-        
-        # if someone won, then return
-        winner = check_winner(board, last_player)
-        if winner == 1 or winner == 2:
-            return True
-        return False
-               
-               
-    
-    def Evaluation(self, board, reserve, last_player):
-            points = 0
-            
-            # if winner
-            winner = check_winner(board, last_player)
-            if winner == self.player:
-                return 70000
-            elif winner == self.opponent:
-                return -70000        
-                
-                
-            # Idea: 
-            # more there are player pieces in a line, the higher is his chance of winning
-            # more there are the opponent's pieces in a line, the lower is our/player chance of winning
-            # so count_player - count_opponent for each line
-            owners, size = top_view(board)
-            for index, line in  enumerate(LINES[WIN_LENGTH]): 
-                if index in self.CLEANED_LINES_INDEX:
-                    continue
-                count_player = 0
-                count_opponent = 0
-                for row, column in line: 
-                    owner = owners[row, column]
-                    if owner == self.player: 
-                        count_player+=1
-                    if owner == self.opponent:
-                        count_opponent+=1
-                points += (count_player - count_opponent)
-                
-            return points
-    
-                
-           
-       
+   

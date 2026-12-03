@@ -1,0 +1,283 @@
+"""Student agent: edit ONLY this file."""
+from agents.agent import Agent
+from store import register_agent
+from helpers import (Move, get_valid_moves, execute_move, check_winner,
+                     check_endgame, random_move, copy_state, top_view ,LINES)
+from constants import *
+import numpy as np
+import time
+
+@register_agent("student_agent")          # do not change this string
+class StudentAgent(Agent):
+    def __init__(self):
+        """Set up your agent. This runs once per game, before the first move, and must finish
+        within INIT_TIME_LIMIT seconds."""
+        super().__init__()
+        self.name = "StudentAgent"
+        
+        # Clean the lines where there is an obstacle. That way we make our algo faster
+        self.CLEANED_LINES_INDEX = []
+
+    def step(self, board, reserves, player, opponent):
+        """Return the Move you want to play.
+
+        Takes: board, reserves - your own copies of the current position.
+               player, opponent - your player number (1 or 2) and the other one.
+        Agent.step in agents/agent.py explains each argument and the time limit.
+        """
+        start = time.perf_counter()
+        # ALLOW_MOVES and WIN_LENGTH (from constants) are the rule flags of this game.
+        # helpers.get_valid_moves / check_winner already respect them; your own
+        # move generator and evaluation function must too.
+        # TODO: replace with your search. Keep (time.perf_counter() - start) < STEP_TIME_LIMIT - margin.
+        
+        # Step 1 of the ppt -> Take a win when you have one, block the opponent's immediate
+        moves  = get_valid_moves(board, reserves, player)
+        for mv in moves:
+            b, r = copy_state(board, reserves)
+            execute_move(b,r, player, mv)
+            w = check_winner(b, player)
+            if w == player:
+                return mv     
+            
+        # Clean the lines where there is an obstacle. That way we make our algo faster
+        if not self.CLEANED_LINES_INDEX:
+            owners, size = top_view(board)
+            for index,line in enumerate(LINES[WIN_LENGTH]): 
+                for row, column in line:
+                    if owners[row, column] == 3:
+                        self.CLEANED_LINES_INDEX.append(index)
+                    
+        alpha_beta = AlphaBetaAlgo(board, reserves, player, opponent, start, self.CLEANED_LINES_INDEX)
+        
+        return alpha_beta.startAlgo()
+        #return random_move(board, reserves, player)
+
+
+
+class AlphaBetaAlgo:
+    def __init__(self, board, reserves, player, opponent, start, CLEANED_LINES_INDEX):
+        self.board = board
+        self.reserves = reserves
+        self.player = player
+        self.opponent = opponent
+        self.start = start
+        self.CLEANED_LINES_INDEX = CLEANED_LINES_INDEX
+    
+    def startAlgo(self):
+
+        # Iterative deepening (step 3 in ppt)
+        max_depth = 1
+        moves = get_valid_moves(self.board, self.reserves, self.player)
+        best_move = moves[0]
+        
+        
+        # run alpha beta
+        while True: 
+            if (time.perf_counter() - self.start) >= STEP_TIME_LIMIT - STEP_TIME_LIMIT * 0.15: break
+            (alpha, beta) = (float('-inf'), float("inf"))
+            best_current_move = best_move
+            time_finsihed = False
+            
+            for mv in moves:
+            
+                # we take a move
+                b, r = copy_state(self.board, self.reserves)
+                execute_move(b,r, self.player, mv)
+                
+                # opponent takes a move and simulate
+                opponent_points = self.MinValue(b,r,alpha, beta, 1, max_depth  )
+                
+                # if time limit finsihed, then don't take in count the result
+                if (time.perf_counter() - self.start) >= STEP_TIME_LIMIT * 0.85: 
+                    time_finsihed = True
+                    break
+                                
+                # pick like the best senario out of the worsts
+                if opponent_points > alpha:
+                    best_current_move = mv
+                    alpha = opponent_points
+             
+            
+            if not time_finsihed:
+                best_move = best_current_move
+                max_depth = max_depth + 1
+            
+        return best_move
+    
+    
+    
+    def MaxValue(self,board, reserves, alpha, beta, depth, maxium_depth):
+        
+        if self.cutoff(board, reserves, maxium_depth,depth, self.opponent):
+            return self.Evaluation(board, reserves, self.opponent)
+                
+        for mv in get_valid_moves(board, reserves, self.player):
+            child_board, child_reserves = copy_state(board, reserves)
+            execute_move(child_board,child_reserves,self.player,mv)
+            alpha = max(alpha, self.MinValue(child_board, child_reserves, alpha, beta, depth + 1, maxium_depth))
+            if alpha >= beta: return beta
+            
+        return alpha
+    
+     
+    def MinValue(self,board, reserves, alpha, beta, depth, maxium_depth):
+        if self.cutoff(board, reserves, maxium_depth,depth, self.player):
+                    return self.Evaluation(board, reserves, self.player)
+        
+        for mv in get_valid_moves(board, reserves, self.opponent):
+            child_board, child_reserves = copy_state(board, reserves)
+            execute_move(child_board,child_reserves,self.opponent,mv)
+            beta = min(beta, self.MaxValue(child_board, child_reserves, alpha, beta, depth + 1, maxium_depth))
+            if alpha >= beta: return alpha
+            
+        return beta
+    
+        
+    def cutoff(self,board, reserve, maxium_depth, depth, last_player):
+        # if on limit or time out, then stop
+        if depth >= maxium_depth or (time.perf_counter() - self.start) >= STEP_TIME_LIMIT * 0.85: 
+            return True
+        
+        # if someone won, then return
+        winner = check_winner(board, last_player)
+        if winner == 1 or winner == 2:
+            return True
+        return False
+               
+               
+    
+    def Evaluation(self, board, reserve, last_player):
+        """Evaluation function by Qiner: threat-aware, lightweight position evaluation.
+
+        Positive scores favor our player. Only top pieces form winning lines;
+        larger available pieces may cover a smaller opposing top piece.
+        """
+        winner = check_winner(board, last_player)
+        if winner == self.player:
+            return 70000
+        if winner == self.opponent:
+            return -70000
+
+        owners_array, sizes_array = top_view(board)
+        owners = owners_array.tolist()
+        sizes = sizes_array.tolist()
+        player = self.player
+        opponent = self.opponent
+        next_player = 3 - last_player
+
+        # Available movable pieces by owner and size, including reserve pieces.
+        # A board piece currently in the target line cannot be moved to complete
+        # that same line without first vacating another square of the line.
+        available = [[0, 0, 0] for _ in range(3)]
+        for p in (player, opponent):
+            for size in (SMALL, MEDIUM, LARGE):
+                available[p][size] = int(reserve[p, size])
+        for r in range(BOARD_SIZE):
+            for c in range(BOARD_SIZE):
+                p = owners[r][c]
+                if p == player or p == opponent:
+                    available[p][sizes[r][c]] += 1
+
+        def can_fill(p, target_size, line):
+            """Can p reach target via placement or piece outside this line?"""
+            for size in range(target_size + 1, NUM_SIZES):
+                if reserve[p, size] > 0:
+                    return True
+                # Subtract pieces already occupying the line.
+                n_outside = available[p][size] - int(reserve[p, size])
+                for r, c in line:
+                    if owners[r][c] == p and sizes[r][c] == size:
+                        n_outside -= 1
+                if n_outside > 0:
+                    return True
+            return False
+
+        # One and two pieces earn modest value; 3-in-a-row is a real threat.
+        line_weights = (0.0, 2.0, 14.0, 85.0, 0.0)
+        score = 0.0
+        threats = [0, 0, 0]
+        for index, line in enumerate(LINES[WIN_LENGTH]):
+            if index in self.CLEANED_LINES_INDEX:
+                continue
+
+            mine = 0
+            theirs = 0
+            my_strength = 0.0
+            enemy_strength = 0.0
+            empty = []
+            my_cells = []
+            enemy_cells = []
+            for r, c in line:
+                p = owners[r][c]
+                if p == player:
+                    mine += 1
+                    my_strength += (0.0, 0.7, 2.0)[sizes[r][c]]
+                    my_cells.append((r,c))
+                elif p == opponent:
+                    theirs += 1
+                    enemy_strength += (0.0, 0.7, 2.0)[sizes[r][c]]
+                    enemy_cells.append((r,c))
+                else:
+                    empty.append((r,c))
+
+            if theirs == 0:
+                score += line_weights[mine] + my_strength
+            if mine == 0:
+                score -= 1.08 * (line_weights[theirs] + enemy_strength)
+
+            # A 3-piece line is an immediate winning threat only if its final
+            # square is legally reachable in one move.
+            if mine == WIN_LENGTH - 1:
+                if empty and can_fill(player, -1, line):
+                    threats[player] += 1
+                elif len(enemy_cells) == 1:
+                    r, c = enemy_cells[0]
+                    if can_fill(player, sizes[r][c], line):
+                        threats[player] += 1
+                        score += 45.0
+            if theirs == WIN_LENGTH - 1:
+                if empty and can_fill(opponent, -1, line):
+                    threats[opponent] += 1
+                elif len(my_cells) == 1:
+                    r, c = my_cells[0]
+                    if can_fill(opponent, sizes[r][c], line):
+                        threats[opponent] += 1
+                        score -= 48.0
+
+            # Contested lines with 2 pieces and 1 coverable blocker still
+            # have some potential; do not value completely blocked lines.
+            if mine == 2 and theirs == 1:
+                r, c = enemy_cells[0]
+                if can_fill(player, sizes[r][c], line):
+                    score += 7.0
+            elif theirs == 2 and mine == 1:
+                r, c = my_cells[0]
+                if can_fill(opponent, sizes[r][c], line):
+                    score -= 7.5
+
+        # The most dangerous positions are those where the player who moves
+        # NEXT has a legal one-move winning line. This is more important than
+        # accumulating pieces, but less important than a finished game.
+        if threats[player]:
+            score += threats[player] * (520.0 if next_player == player else 95.0)
+        if threats[opponent]:
+            score -= threats[opponent] * (620.0 if next_player == opponent else 105.0)
+
+        # Secure large pieces exert lasting control; a medium piece is useful
+        # but may be covered. Prefer positional value over simply hoarding.
+        for r in range(BOARD_SIZE):
+            for c in range(BOARD_SIZE):
+                p = owners[r][c]
+                if p == player:
+                    score += (0.3, 0.7, 1.5)[sizes[r][c]]
+                elif p == opponent:
+                    score -= (0.3, 0.7, 1.5)[sizes[r][c]]
+
+        # Small flexibility bonus for pieces still in reserve.
+        score += sum(
+            (0.2, 0.5, 0.8)[s] * (
+                int(reserve[player, s]) - int(reserve[opponent, s])
+            ) for s in range(NUM_SIZES)
+        )
+        return score
